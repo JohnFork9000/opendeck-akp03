@@ -1,0 +1,24 @@
+name: Build Windows plugin
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - name: Collect plugin
+        shell: bash
+        run: |
+          id=st.lynx.plugins.opendeck-akp03.sdPlugin
+          mkdir -p build/$id
+          cp -r assets manifest.json build/$id/
+          cp target/release/opendeck-akp03.exe build/$id/opendeck-akp03-win.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opendeck-akp03-windows
+          path: build/
