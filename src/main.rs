@@ -12,6 +12,8 @@ use tokio::signal::unix::{SignalKind, signal};
 mod device;
 mod inputs;
 mod mappings;
+#[cfg(target_os = "windows")]
+mod power;
 mod watcher;
 
 pub static DEVICES: LazyLock<RwLock<HashMap<String, Device>>> =
@@ -78,9 +80,16 @@ impl openaction::GlobalEventHandler for GlobalEventHandler {
         let id = event.device.clone();
 
         if let Some(device) = DEVICES.read().await.get(&event.device) {
-            device
-                .set_brightness(event.brightness)
-                .await
+            // OpenDeck's sleep paths (idle timeout, sleep-on-lock, `--sleep-device`) all set the
+            // brightness to 0. On these panels brightness 0 only dims the backlight, so map it to
+            // the device's real sleep command; any brightness > 0 lights it back up.
+            let result = if event.brightness == 0 {
+                device.sleep().await
+            } else {
+                device.set_brightness(event.brightness).await
+            };
+
+            result
                 .map_err(async |err| handle_error(&id, err).await)
                 .ok();
         } else {
@@ -153,6 +162,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         simplelog::ColorChoice::Never,
     )
     .unwrap();
+
+    // OpenDeck doesn't tell plugins about suspend/shutdown and kills them on exit on Windows,
+    // so listen for the system notifications ourselves to turn the screens off
+    #[cfg(target_os = "windows")]
+    power::init(tokio::runtime::Handle::current());
 
     tokio::select! {
         _ = connect() => {},
